@@ -58,6 +58,7 @@
 #include "dependencies/xLIONCore/src/transform/xlioncore_transform.h"
 #include "dependencies/xLIONCore/src/transform/xlioncore_hierarchy.h"
 #include "dependencies/ImGuizmo/src/ImGuizmo.h"
+#include "source/Tools/Editor/xeditor_pick_cycle.h"     // click again without moving: what is behind (item 4, the Skeleton editor's)
 #include "plugins/xlevel.plugin/source/Editor/xlevel_viewport_tools.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_scale_reference.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_tool_collider_box.h"
@@ -691,7 +692,12 @@ namespace xlevel
                     for (auto& SceneGuid : m_State.m_OpenScenes)
                         if (auto* pScene = m_pGameMgr->m_SceneMgr.Find(SceneGuid))
                             if (auto It = pScene->m_RuntimeToLocal.find(Hit); It != pScene->m_RuntimeToLocal.end())
-                                return std::format("PickRay: hit\nScene={}\nId={}",xscene::commands::FormatSceneGuid(SceneGuid), xscene::commands::FormatEntityId(It->second));
+                            {
+                                std::string Behind;     // (the hit and what is behind it, nearest first: what clicking again without moving cycles)
+                                for (const auto E : PickBehind(Hit, Origin, Dir, std::numeric_limits<float>::max()))
+                                    for (auto& G : m_State.m_OpenScenes) if (auto* pS = m_pGameMgr->m_SceneMgr.Find(G)) if (auto J = pS->m_RuntimeToLocal.find(E); J != pS->m_RuntimeToLocal.end()) Behind += (Behind.empty() ? "" : " ") + xscene::commands::FormatEntityId(J->second);
+                                return std::format("PickRay: hit\nScene={}\nId={}\nBehind={}", xscene::commands::FormatSceneGuid(SceneGuid), xscene::commands::FormatEntityId(It->second), Behind);
+                            }
                 return "PickRay: nothing";
             };
             m_CmdContext.m_DescribeTextDraw = [this]() -> std::string
@@ -1513,6 +1519,31 @@ namespace xlevel
             if (Sets.m_Context.empty()) { m_pRender->Draw(m_pGameMgr.get(), CmdBuffer, W2C, W, H, xlionrender::view::SCENE); return; }
             m_pRender->DrawRoles(m_pGameMgr.get(), CmdBuffer, W2C, W, H, xlionrender::view::SCENE, Sets.Roles(Fade.data(), 0.65f));
         }
+        // The entity First and those behind it along the ray, nearest first: each found by a ray pick that starts where the last one's box ends
+        // (up to 8). Click again without moving cycles them (S1b). ponytail: box exits, not mesh exits - an entity inside another's box is
+        // skipped; a per-hit list from the renderer if that is ever seen
+        std::vector<std::uint64_t> PickBehind(std::uint64_t First, const xmath::fvec3& Origin, const xmath::fvec3& Dir, float MaxT) noexcept
+        {
+            std::vector<std::uint64_t> All{ First };
+            if (!m_pRender || First == xecs::component::entity::invalid_entity_v) return All;
+            const float L = Dir.Length(); const auto D = Dir * (1.0f / std::max(L, 1e-12f));
+            const float MaxLen = MaxT == std::numeric_limits<float>::max() ? MaxT : MaxT * L;
+            float tFrom = 0;
+            for (int k = 0; k < 8; ++k)
+            {
+                xmath::fvec3 C, H; xmath::fquat Q;
+                if (!m_pRender->EntityBox(m_pGameMgr.get(), All.back(), C, Q, H)) break;
+                const auto Qi = Q.ConjugateCopy(); const auto o = Qi * (Origin - C), d = Qi * D;
+                float tExit = std::numeric_limits<float>::max();
+                for (int a = 0; a < 3; ++a) { const float da = a == 0 ? d.m_X : a == 1 ? d.m_Y : d.m_Z, oa = a == 0 ? o.m_X : a == 1 ? o.m_Y : o.m_Z, ha = a == 0 ? H.m_X : a == 1 ? H.m_Y : H.m_Z; if (std::abs(da) > 1e-9f) tExit = std::min(tExit, ((da > 0 ? ha : -ha) - oa) / da); }
+                if (tExit == std::numeric_limits<float>::max() || tExit <= tFrom || tExit >= MaxLen) break;
+                tFrom = tExit + 1e-3f;
+                const auto Next = PickWithRoles(Origin + D * tFrom, D, MaxLen == std::numeric_limits<float>::max() ? MaxLen : MaxLen - tFrom);
+                if (Next == xecs::component::entity::invalid_entity_v || std::ranges::find(All, Next) != All.end()) break;
+                All.push_back(Next);
+            }
+            return All;
+        }
         std::uint64_t PickWithRoles(const xmath::fvec3& Origin, const xmath::fvec3& Dir, float MaxT) noexcept
         {
             role_sets Sets;
@@ -1536,6 +1567,7 @@ namespace xlevel
         // left drag pulls the dynamic body under the mouse). T cycles them in Play.
         int     m_PlayTool  = 0;
         bool    m_bHandHeld = false;
+        xeditor::pick_cycle m_PickCycle;        // click again without moving: the entity behind the one picked (ux_language S1b)
         bool    m_bCmdHand  = false;        // (the Hand command's hold: the H key's per-frame release leaves it alone)
         float   m_HandDist  = 0;
         static constexpr const char* play_tool_names_v[] = { "B: fire a box at the mouse    hold H: pull the body under the mouse (hand)", "B: fire a box at the mouse    hold H: pull the body under the mouse (hand)", "B: fire a box at the mouse    hold H: pull the body under the mouse (hand)" };
@@ -2033,6 +2065,17 @@ namespace xlevel
                                 if (Front != xecs::component::entity::invalid_entity_v) Hit = Front;
                             }
                         }
+
+                        // Click again without moving (S1b, xeditor::pick_cycle): the entities behind the first, each found by a ray pick that starts
+                        // where the last one's box ends (only while the mouse is still: one pick otherwise). ponytail: box exits, not mesh exits -
+                        // an entity inside another's box is skipped; a per-hit list from the renderer if that is ever seen
+                        if (Hit != xecs::component::entity::invalid_entity_v && m_pRender && !bFigure)
+                        {
+                            const auto All = m_PickCycle.Still(Mouse) && m_PickCycle.m_Last >= 0 ? PickBehind(Hit, Origin, Dir, MaxT) : std::vector<std::uint64_t>{ Hit };
+                            std::vector<int> Ix(All.size()); for (int i = 0; i < int(All.size()); ++i) Ix[std::size_t(i)] = i;
+                            Hit = All[std::size_t(m_PickCycle.Click(Ix, Mouse))];
+                        }
+                        else m_PickCycle.Click({}, Mouse);
 
                         xecs::scene::guid          HitScene{};
                         xecs::scene::permanent_id  HitId = xecs::scene::invalid_permanent_id_v;
