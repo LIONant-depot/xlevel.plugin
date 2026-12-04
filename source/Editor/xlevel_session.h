@@ -1602,6 +1602,10 @@ namespace xlevel
                     Set("PhysicsDynamics/Mass", "2");
                 }
                 else if (N == "Mesh") Set("Mesh/Geom", "5E1CE0A110000009, E5359948C52D26D1");
+                else if (N == "PhysicsBodyProperties")     // (a projectile: xlioncore::physics::kProjectileCategoryBit (1 << 61) and kProjectileMaskBits (all but the
+                {                                         // capsule's 1 << 62) - it hits the ragdoll's hit shapes and the world, not the player's capsule)
+                    Set("PhysicsBodyProperties/CategoryBits", "2305843009213693952"); Set("PhysicsBodyProperties/MaskBits", "13835058055282163711");
+                }
             }, &Shot);
             std::printf("[Cannon] box fired from %.2f %.2f %.2f at %.1f m/s: entity 0x%llX%c", Shot.P.m_X, Shot.P.m_Y, Shot.P.m_Z, Shot.V.Length(), (unsigned long long)E.m_Value, 10); std::fflush(stdout);
             return std::format("FireBox: a box from {:.2f} {:.2f} {:.2f} at {:.1f} m/s (entity 0x{:X})", Shot.P.m_X, Shot.P.m_Y, Shot.P.m_Z, Shot.V.Length(), E.m_Value);
