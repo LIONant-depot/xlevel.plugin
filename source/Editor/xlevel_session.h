@@ -1,6 +1,10 @@
 #ifndef XLEVEL_SESSION_H
 #define XLEVEL_SESSION_H
 #pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include "source/Tools/Editor/xeditor_bone_field.h"
 #include "dependencies/xeditor/include/xeditor/popup.h"
 
@@ -360,6 +364,13 @@ namespace xlevel
         // The "Editor" viewport's own camera + ground grid - every other 3D editor already shares these
         // via xeditor_tools; the Level Editor never had a camera or a grid at all before this.
         xeditor_tools::camera                       m_Camera = [] { xeditor_tools::camera C; C.m_State.m_Mode = xeditor_tools::camera_mode::FLY; C.m_State.m_FovDeg = 60.0f; C.m_bSubject = false; return C; }();     // the level starts flying (F: orbit)
+        bool                                        m_bFollowCam    = false;     // Play: the camera orbits the stick-driven character (V toggles; C is crouch since the port thread 3cd6f56)
+        xeditor_tools::camera                       m_GameCamera    = m_Camera;  // the Game window's own camera (Tomas 2026-12-04: a Game View is its own window; the editor's view keeps the editor camera)
+        bool                                        m_bGameFollowing = false;    // (the Game window's camera has been placed behind the player this Play)
+        char                                        m_GameWindowName[256] = {};     // (256: at 80 the longer titles cut the ###id off - two different Game windows, Tomas 11:12Z)
+        bool                                        m_bGameViewSaid = false;
+        bool                                        m_bGameCaptured = false, m_bGameWarped = false, m_bGameCamSet = false, m_bWasPlaying = false, m_bFocusGame = false, m_bFocusEditor = false;     // (the Game view holds the mouse: hidden, at its centre - Esc releases)     // (its first frame is logged once)
+        bool                                        m_bFollowing    = false;    // it did last frame (the first frame sets the orbit)
         xecs::scene::permanent_id                   m_CameraAimedAt = xecs::scene::invalid_permanent_id_v;     // the selection the camera last turned to look at
         xmath::fvec3                                m_AimTarget     = {};                                      // a point the camera is to look at (Edit in Context: where the instance is), taken by the next frame of the viewport
         bool                                        m_bAimPending   = false;
@@ -1602,6 +1613,10 @@ namespace xlevel
                     Set("PhysicsDynamics/Mass", "2");
                 }
                 else if (N == "Mesh") Set("Mesh/Geom", "5E1CE0A110000009, E5359948C52D26D1");
+                else if (N == "PhysicsBodyProperties")     // (a projectile: xlioncore::physics::kProjectileCategoryBit (1 << 61) and kProjectileMaskBits (all but the
+                {                                         // capsule's 1 << 62) - it hits the ragdoll's hit shapes and the world, not the player's capsule)
+                    Set("PhysicsBodyProperties/CategoryBits", "2305843009213693952"); Set("PhysicsBodyProperties/MaskBits", "13835058055282163711");
+                }
             }, &Shot);
             std::printf("[Cannon] box fired from %.2f %.2f %.2f at %.1f m/s: entity 0x%llX%c", Shot.P.m_X, Shot.P.m_Y, Shot.P.m_Z, Shot.V.Length(), (unsigned long long)E.m_Value, 10); std::fflush(stdout);
             return std::format("FireBox: a box from {:.2f} {:.2f} {:.2f} at {:.1f} m/s (entity 0x{:X})", Shot.P.m_X, Shot.P.m_Y, Shot.P.m_Z, Shot.V.Length(), E.m_Value);
@@ -1624,17 +1639,93 @@ namespace xlevel
             if (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift) || (bPad && std::hypot(x, y) > 0.85f)) In.m_Buttons |= xlioncore::game::input::RUN;
             if (ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown)) In.m_Buttons |= xlioncore::game::input::JUMP;
             if (ImGui::IsKeyDown(ImGuiKey_E) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceLeft)) In.m_Buttons |= xlioncore::game::input::ACTION;
+            if (ImGui::IsKeyDown(ImGuiKey_C) || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight)) In.m_Buttons |= xlioncore::game::input::CROUCH;     // (crouch: C, Ctrl, pad B)
             if (ImGui::IsKeyPressed(ImGuiKey_T, false)) { m_PlayTool = (m_PlayTool + 1) % 3; HandRelease(); }      // the Play tools (Tomas 2026-11-19): T cycles them
-            auto F = m_Camera.m_View.getForward(); F.m_Y = 0;                 // (camera-relative: forward on the ground, right = forward x up)
+            auto F = m_GameCamera.m_View.getForward(); F.m_Y = 0;             // (camera-relative to the GAME window's camera: forward on the ground, right = forward x up)
             if (F.LengthSq() < 1e-8f) F = xmath::fvec3(0, 0, 1);
             F = F.NormalizeSafeCopy(); const auto R = F.Cross(xmath::fvec3(0, 1, 0));
             const auto W = R * x + F * y;
             In.m_MoveWorld[0] = W.m_X; In.m_MoveWorld[1] = W.m_Z;
         }
 
+        // The Game window (Tomas 2026-12-04 08:08Z: 'a Game View must be its own separate window'): while Playing, a dockable window that draws the
+        // game from its own follow camera - the GAME view, rendered by its own renderer (no grid, gizmos or picking) - and takes the player's input
+        // only while it has focus (W A S D, the mouse turns its camera with no button held, the wheel its distance). The editor's viewport keeps
+        // the editor camera and the editor's keys.
+        void SetGameCapture(bool bOn) noexcept
+        {
+            if (bOn == m_bGameCaptured) return;
+            m_bGameCaptured = bOn; m_bGameWarped = false;
+            if (auto* pCtx = ActionContext()) pCtx->m_bSuspended = bOn;     // (the editor's hot-keys are held off while the game has the input - Tomas 10:35Z)
+            ::ShowCursor(bOn ? FALSE : TRUE);
+            std::printf("[GameView] mouse %s%c", bOn ? "captured (hidden, held at the centre; Esc releases)" : "released", 10); std::fflush(stdout);
+        }
+        void RenderGameWindow() noexcept
+        {
+            const bool bPlaying = m_State.m_PlayState == xlevel::level_state::play_state::Playing;
+            if (bPlaying != m_bWasPlaying) { (bPlaying ? m_bFocusGame : m_bFocusEditor) = true; m_bWasPlaying = bPlaying; }     // (Tomas 12:51Z: Play brings the Game window to the front, selected; Stop the Editor view)     // (Tomas 09:53Z: the Game window stays when the game stops - it shows the scene from its camera and says to press Play)
+            if (!bPlaying) { m_bGameFollowing = false; if (m_bGameCaptured) SetGameCapture(false); }
+            std::snprintf(m_GameWindowName, sizeof(m_GameWindowName), !bPlaying ? "Game - stopped (press Play)###%s.Game" : m_bGameCaptured ? "Game - playing (Esc releases the mouse)###%s.Game" : "Game - click to play (Esc releases the mouse)###%s.Game", m_Names.m_RootId);     // (Tomas 09:46Z: Esc leaves the game view - say so in the title)
+            ImGui::SetNextWindowSize(ImVec2(960.0f, 540.0f), ImGuiCond_FirstUseEver);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            { static const char* s_pRect = std::getenv("XLION_GAMEVIEW_RECT");     // (tests only, item 150: x,y,w,h - the Game window put there, undocked, every frame; a picture of it by CaptureWindow)
+              float r[4]; if (s_pRect && std::sscanf(s_pRect, "%f,%f,%f,%f", &r[0], &r[1], &r[2], &r[3]) == 4) { const ImVec2 O = ImGui::GetMainViewport()->Pos; ImGui::SetNextWindowPos(ImVec2(O.x + r[0], O.y + r[1]), ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(r[2], r[3]), ImGuiCond_Always); ImGui::SetNextWindowDockID(0, ImGuiCond_Always); } }
+            xlevel::editor_tabs::SetNextLevelEditorToolClass();     // (scoped to this Level editor's dock space, as its other panels - Tomas 09:18Z: 'so the docking works as expected')
+            if (m_bFocusGame) { ImGui::SetNextWindowFocus(); m_bFocusGame = false; }
+            if (ImGui::Begin(m_GameWindowName))
+            {
+                if (bPlaying && m_bGameCaptured) PollPlayerInput(); else m_Game.m_Input = {};     // (Tomas 10:49Z: in editor mode the game hears no key or mouse; in game mode the editor hears none - the game only reads input while it holds it)
+                if (!m_bGameCamSet) { m_GameCamera = m_Camera; m_bGameCamSet = true; }
+                const ImVec2 Avail = ImGui::GetContentRegionAvail(), Min = ImGui::GetCursorScreenPos();
+                if (Avail.x > 1.0f && Avail.y > 1.0f)
+                {
+                    if (m_Game.m_bPlayerPos)
+                    {
+                        const xmath::fvec3 P(m_Game.m_PlayerPos[0], m_Game.m_PlayerPos[1] + 1.4f, m_Game.m_PlayerPos[2]);
+                        if (!m_bGameFollowing) { m_bGameFollowing = true; m_GameCamera.m_State.m_Mode = xeditor_tools::camera_mode::ORBIT; m_GameCamera.m_Target = P; m_GameCamera.m_Distance = 4.5f; m_GameCamera.m_Angles.m_Pitch.m_Value = -0.3f;
+                                                 m_GameCamera.m_View.setFov(60_xdeg); m_GameCamera.m_View.setNearZ(0.01f); m_GameCamera.m_View.setFarZ(10000.0f); }
+                        const float Dt = std::max(ImGui::GetIO().DeltaTime, 0.0f);
+                        m_GameCamera.m_Target = m_GameCamera.m_Target + (P - m_GameCamera.m_Target) * (1.0f - std::exp(-Dt / 0.12f));
+                    }
+                    // (Tomas 09:46Z: the game view hides the mouse and keeps it at its centre, however far it moves; Esc leaves it. Captured by a click in it)
+                    if (m_bGameCaptured && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) SetGameCapture(false);     // (Esc only: the focus test released it at once in the docked window - Tomas 09:52Z 'mouse does not work')
+                    ImVec2 D(0, 0);
+                    if (m_bGameCaptured)
+                    {
+                        // (the xGPU ImGui backend runs multi-viewport: ImGui positions are screen positions; it ignores ImGui's cursor shape, so the
+                        //  cursor is hidden through Win32 - ShowCursor counts, paired in SetGameCapture)
+                        const POINT C{ LONG(Min.x + Avail.x * 0.5f), LONG(Min.y + Avail.y * 0.5f) }; POINT P{};
+                        if (::GetCursorPos(&P)) { if (m_bGameWarped) D = ImVec2(float(P.x - C.x), float(P.y - C.y)); ::SetCursorPos(C.x, C.y); m_bGameWarped = true; }
+                    }
+                    else m_bGameWarped = false;
+                    if (m_bGameCaptured)
+                    {
+                        m_GameCamera.m_Angles.m_Yaw.m_Value   -= D.x * 0.005f;
+                        m_GameCamera.m_Angles.m_Pitch.m_Value  = std::clamp(m_GameCamera.m_Angles.m_Pitch.m_Value - D.y * 0.005f, -1.3f, 0.6f);
+                        if (const float W = ImGui::GetIO().MouseWheel; W != 0) m_GameCamera.m_Distance = std::clamp(m_GameCamera.m_Distance * std::exp(-0.15f * W), 1.5f, 20.0f);
+                    }
+                    m_GameCamera.UpdateView(Min, Avail.x, Avail.y);
+                    ImGui::InvisibleButton("##game", Avail);     // (the window's area takes the clicks: focus and hover, nothing is picked)
+                    if (bPlaying && !m_bGameCaptured && ImGui::IsItemClicked()) SetGameCapture(true);
+                    if (!bPlaying) { const char* pMsg = "Stopped - press Play"; const ImVec2 Ts = ImGui::CalcTextSize(pMsg); ImGui::GetWindowDrawList()->AddText(ImVec2(Min.x + (Avail.x - Ts.x) * 0.5f, Min.y + 12.0f), IM_COL32(255, 255, 255, 220), pMsg); }
+                    if (m_pRender)
+                        if (auto* pHost = xeditor::host::current(); auto* pWindow = pHost ? pHost->find<xgpu::window>() : nullptr)
+                        {
+                            m_pRender->RenderScene(m_pGameMgr.get(), *pWindow, m_GameCamera.m_View, static_cast<int>(Avail.x), static_cast<int>(Avail.y), xlionrender::view::GAME
+                                                  , [](xgpu::cmd_buffer&, void*) noexcept {}, this, nullptr);
+                            xgpu::tools::imgui::AddCustomRenderCallback([this](xgpu::cmd_buffer& CmdBuffer, const ImVec2&, const ImVec2&) { m_pRender->BlitGameScene(m_pGameMgr.get(), CmdBuffer); });
+                            if (!m_bGameViewSaid) { m_bGameViewSaid = true; std::printf("[GameView] drawing %dx%d, camera on the player: %s%c", int(Avail.x), int(Avail.y), m_bGameFollowing ? "yes" : "no", 10); std::fflush(stdout); }
+                        }
+                }
+            }
+            ImGui::End();
+            ImGui::PopStyleVar();
+            m_Game.m_bPlayerPos = false;     // (written again by the next frame's animation)
+        }
+
         void RenderViewport() noexcept
         {
-            PollPlayerInput();
+            // (player input is polled by the Game window now, only while it has focus: the editor's viewport keeps the editor's keys and camera)
             if (!m_pDevice) { ImGui::TextDisabled("Editor"); return; }
             const bool bFirstInit = !m_Grid.m_bReady;
             if (!m_Grid.Init(*m_pDevice, false)) { ImGui::TextDisabled("Editor"); return; }
@@ -1722,6 +1813,26 @@ namespace xlevel
                 }
             }
 
+            // The follow camera (Tomas 2026-12-03 17:10Z, the player-controller gym: W A S D moves the player, the mouse moves the camera): while Playing
+            // with a stick-driven character, the camera orbits it - the mouse turns it with no button held (as a game), the wheel sets the distance,
+            // the target glides after the character. V toggles it (C is crouch) (off: the editor's own camera, as before).
+            if (ImGui::IsKeyPressed(ImGuiKey_V, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput) m_bFollowCam = !m_bFollowCam;
+            if (m_bFollowCam && m_State.m_PlayState == xlevel::level_state::play_state::Playing && m_Game.m_bPlayerPos)
+            {
+                const xmath::fvec3 P(m_Game.m_PlayerPos[0], m_Game.m_PlayerPos[1] + 1.4f, m_Game.m_PlayerPos[2]);
+                if (!m_bFollowing) { m_bFollowing = true; m_Camera.m_State.m_Mode = xeditor_tools::camera_mode::ORBIT; m_Camera.m_Target = P; m_Camera.m_Distance = 4.5f; m_Camera.m_Angles.m_Pitch.m_Value = -0.3f; }
+                const float Dt = std::max(ImGui::GetIO().DeltaTime, 0.0f);
+                m_Camera.m_Target = m_Camera.m_Target + (P - m_Camera.m_Target) * (1.0f - std::exp(-Dt / 0.12f));
+                if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows))
+                {
+                    const ImVec2 D = ImGui::GetIO().MouseDelta;
+                    m_Camera.m_Angles.m_Yaw.m_Value   -= D.x * 0.005f;
+                    m_Camera.m_Angles.m_Pitch.m_Value  = std::clamp(m_Camera.m_Angles.m_Pitch.m_Value - D.y * 0.005f, -1.3f, 0.6f);
+                    if (const float W = ImGui::GetIO().MouseWheel; W != 0) m_Camera.m_Distance = std::clamp(m_Camera.m_Distance * std::exp(-0.15f * W), 1.5f, 20.0f);
+                }
+            }
+            else m_bFollowing = false;
+            { static const bool s_FromGame = std::getenv("XLION_EDITORCAM_FROM_GAME") != nullptr; if (s_FromGame && m_bGameFollowing) { m_Camera.m_State.m_Mode = m_GameCamera.m_State.m_Mode; m_Camera.m_Target = m_GameCamera.m_Target; m_Camera.m_Distance = m_GameCamera.m_Distance; m_Camera.m_Angles = m_GameCamera.m_Angles; } }     // (tests only, item 150: the editor view from the Game camera, to compare the two renderers)
             m_Camera.UpdateView(Min, Avail.x, Avail.y);
 
             // The 3D scene is queued FIRST, before the gizmo: AddCustomRenderCallback just inserts a
@@ -2425,7 +2536,10 @@ namespace xlevel
                 ImGui::SetNextWindowPos(ImVec2(250.0f, 90.0f), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowSize(ImVec2(1050.0f, 480.0f), ImGuiCond_FirstUseEver);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                { static const char* s_pRect = std::getenv("XLION_EDITORVIEW_RECT");     // (tests only, item 150: the Editor window put there, undocked)
+                  float r[4]; if (s_pRect && std::sscanf(s_pRect, "%f,%f,%f,%f", &r[0], &r[1], &r[2], &r[3]) == 4) { const ImVec2 O = ImGui::GetMainViewport()->Pos; ImGui::SetNextWindowPos(ImVec2(O.x + r[0], O.y + r[1]), ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(r[2], r[3]), ImGuiCond_Always); ImGui::SetNextWindowDockID(0, ImGuiCond_Always); } }
                 xlevel::editor_tabs::SetNextLevelEditorToolClass();
+                if (m_bFocusEditor) { ImGui::SetNextWindowFocus(); m_bFocusEditor = false; }     // (set by the Game window when the game stops: the Editor view comes to the front, selected)
                 const bool bEditorShown = ImGui::Begin(m_Names.m_Editor);
                 m_EditorCenter  = xeditor::EditorRect().GetCenter();         // the middle of this Level's editor: where its modals open (they are drawn from the top level, with no panel to ask)
                 m_bEditorCenter = true;
@@ -2437,6 +2551,7 @@ namespace xlevel
                 }
                 ImGui::End();
                 ImGui::PopStyleVar();
+                RenderGameWindow();
 
                 xlevel::RenderReloadCompatibilityModal(m_CmdContext, ModalCenter());
             }
