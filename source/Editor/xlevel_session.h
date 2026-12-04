@@ -1628,6 +1628,7 @@ namespace xlevel
             if (ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift) || (bPad && std::hypot(x, y) > 0.85f)) In.m_Buttons |= xlioncore::game::input::RUN;
             if (ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown)) In.m_Buttons |= xlioncore::game::input::JUMP;
             if (ImGui::IsKeyDown(ImGuiKey_E) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceLeft)) In.m_Buttons |= xlioncore::game::input::ACTION;
+            if (ImGui::IsKeyDown(ImGuiKey_C) || ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight)) In.m_Buttons |= xlioncore::game::input::CROUCH;     // (crouch: C, Ctrl, pad B)
             if (ImGui::IsKeyPressed(ImGuiKey_T, false)) { m_PlayTool = (m_PlayTool + 1) % 3; HandRelease(); }      // the Play tools (Tomas 2026-11-19): T cycles them
             auto F = m_Camera.m_View.getForward(); F.m_Y = 0;                 // (camera-relative: forward on the ground, right = forward x up)
             if (F.LengthSq() < 1e-8f) F = xmath::fvec3(0, 0, 1);
