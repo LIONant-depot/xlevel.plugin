@@ -61,6 +61,7 @@
 #include "dependencies/xLIONCore/src/tags/xlioncore_tags.h"
 #include "dependencies/xLIONCore/src/transform/xlioncore_transform.h"
 #include "dependencies/xLIONCore/src/transform/xlioncore_hierarchy.h"
+#include "dependencies/xLIONCore/src/physics/xlioncore_physics_character.h"     // (the follow camera finds the CharacterController with Player on)
 #include "dependencies/ImGuizmo/src/ImGuizmo.h"
 #include "source/Tools/Editor/xeditor_pick_cycle.h"     // click again without moving: what is behind (item 4, the Skeleton editor's)
 #include "plugins/xlevel.plugin/source/Editor/xlevel_viewport_tools.h"
@@ -367,6 +368,8 @@ namespace xlevel
         bool                                        m_bFollowCam    = false;     // Play: the camera orbits the stick-driven character (V toggles; C is crouch since the port thread 3cd6f56)
         xeditor_tools::camera                       m_GameCamera    = m_Camera;  // the Game window's own camera (Tomas 2026-12-04: a Game View is its own window; the editor's view keeps the editor camera)
         bool                                        m_bGameFollowing = false;    // (the Game window's camera has been placed behind the player this Play)
+        xecs::component::entity                     m_PlayerEntity{};            // (the follow camera's target: the entity whose CharacterController has Player on - found once, kept while valid)
+        int                                         m_PlayerSearchWait = 0;      // (frames until the next search when none was found: the scan is over every open scene's entities)
         char                                        m_GameWindowName[256] = {};     // (256: at 80 the longer titles cut the ###id off - two different Game windows, Tomas 11:12Z)
         bool                                        m_bGameViewSaid = false;
         bool                                        m_bGameCaptured = false, m_bGameWarped = false, m_bGameCamSet = false, m_bWasPlaying = false, m_bFocusGame = false, m_bFocusEditor = false;     // (the Game view holds the mouse: hidden, at its centre - Esc releases)     // (its first frame is logged once)
@@ -1622,6 +1625,33 @@ namespace xlevel
             return std::format("FireBox: a box from {:.2f} {:.2f} {:.2f} at {:.1f} m/s (entity 0x{:X})", Shot.P.m_X, Shot.P.m_Y, Shot.P.m_Z, Shot.V.Length(), E.m_Value);
         }
 
+        // Where the player's character is (world): the entity whose CharacterController has Player on (its capsule), read from the ECS like
+        // GetWorldPose - no field in the shared xlioncore::game (a member there changed its layout and broke the Game/module tests, 2026-12-04)
+        bool PlayerPosition( xmath::fvec3& Out ) noexcept
+        {
+            if (!m_pGameMgr) return false;
+            auto& Ecs = xlioncore::Ecs(*m_pGameMgr);
+            const xecs::component::type::info* pInfo = nullptr;
+            const auto Try = [&](xecs::component::entity E) noexcept
+            {
+                const auto* pC = static_cast<const xlioncore::physics::character_controller*>(Ecs.ResolveComponent(E, xlioncore::physics::character_controller::typedef_v.m_Guid, pInfo));
+                if (!pC || !pC->m_bPlayer) return false;
+                const auto* pT = static_cast<const xlioncore::transform*>(Ecs.ResolveComponent(E, xlioncore::transform::typedef_v.m_Guid, pInfo));
+                if (!pT) return false;
+                Out = xlioncore::WorldOf(*pT, Ecs.ParentOf(E)).m_Position;
+                return true;
+            };
+            if (m_PlayerEntity.m_Value && Try(m_PlayerEntity)) return true;
+            m_PlayerEntity = {};
+            if (m_PlayerSearchWait > 0) { --m_PlayerSearchWait; return false; }
+            for (auto& G : m_State.m_OpenScenes)
+                if (auto* pS = m_pGameMgr->m_SceneMgr.Find(G))
+                    for (const auto& [Local, Runtime] : pS->m_LocalToRuntime)
+                        if (const xecs::component::entity E{ Runtime.m_Value }; Try(E)) { m_PlayerEntity = E; return true; }
+            m_PlayerSearchWait = 30;     // (ponytail: a scan every 30 frames while there is no player; a cached entity is checked each frame)
+            return false;
+        }
+
         void PollPlayerInput() noexcept
         {
             auto& In = m_Game.m_Input; In = {};
@@ -1679,9 +1709,9 @@ namespace xlevel
                 const ImVec2 Avail = ImGui::GetContentRegionAvail(), Min = ImGui::GetCursorScreenPos();
                 if (Avail.x > 1.0f && Avail.y > 1.0f)
                 {
-                    if (m_Game.m_bPlayerPos)
+                    if (xmath::fvec3 Pp; PlayerPosition(Pp))
                     {
-                        const xmath::fvec3 P(m_Game.m_PlayerPos[0], m_Game.m_PlayerPos[1] + 1.4f, m_Game.m_PlayerPos[2]);
+                        const xmath::fvec3 P(Pp.m_X, Pp.m_Y + 1.4f, Pp.m_Z);
                         if (!m_bGameFollowing) { m_bGameFollowing = true; m_GameCamera.m_State.m_Mode = xeditor_tools::camera_mode::ORBIT; m_GameCamera.m_Target = P; m_GameCamera.m_Distance = 4.5f; m_GameCamera.m_Angles.m_Pitch.m_Value = -0.3f;
                                                  m_GameCamera.m_View.setFov(60_xdeg); m_GameCamera.m_View.setNearZ(0.01f); m_GameCamera.m_View.setFarZ(10000.0f); }
                         const float Dt = std::max(ImGui::GetIO().DeltaTime, 0.0f);
@@ -1720,7 +1750,6 @@ namespace xlevel
             }
             ImGui::End();
             ImGui::PopStyleVar();
-            m_Game.m_bPlayerPos = false;     // (written again by the next frame's animation)
         }
 
         void RenderViewport() noexcept
@@ -1817,9 +1846,9 @@ namespace xlevel
             // with a stick-driven character, the camera orbits it - the mouse turns it with no button held (as a game), the wheel sets the distance,
             // the target glides after the character. V toggles it (C is crouch) (off: the editor's own camera, as before).
             if (ImGui::IsKeyPressed(ImGuiKey_V, false) && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput) m_bFollowCam = !m_bFollowCam;
-            if (m_bFollowCam && m_State.m_PlayState == xlevel::level_state::play_state::Playing && m_Game.m_bPlayerPos)
+            if (xmath::fvec3 Pp; m_bFollowCam && m_State.m_PlayState == xlevel::level_state::play_state::Playing && PlayerPosition(Pp))
             {
-                const xmath::fvec3 P(m_Game.m_PlayerPos[0], m_Game.m_PlayerPos[1] + 1.4f, m_Game.m_PlayerPos[2]);
+                const xmath::fvec3 P(Pp.m_X, Pp.m_Y + 1.4f, Pp.m_Z);
                 if (!m_bFollowing) { m_bFollowing = true; m_Camera.m_State.m_Mode = xeditor_tools::camera_mode::ORBIT; m_Camera.m_Target = P; m_Camera.m_Distance = 4.5f; m_Camera.m_Angles.m_Pitch.m_Value = -0.3f; }
                 const float Dt = std::max(ImGui::GetIO().DeltaTime, 0.0f);
                 m_Camera.m_Target = m_Camera.m_Target + (P - m_Camera.m_Target) * (1.0f - std::exp(-Dt / 0.12f));
