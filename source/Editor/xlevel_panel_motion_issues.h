@@ -152,7 +152,10 @@ namespace xlevel::motion_issues
             for (auto It = std::filesystem::directory_iterator(Dir, E); !E && It != std::filesystem::directory_iterator(); It.increment(E))
                 if (It->path().extension() == ".jsonl") m_Files.push_back(It->path());
             std::sort(m_Files.begin(), m_Files.end(), [](const auto& a, const auto& b) { std::error_code e1, e2; return std::filesystem::last_write_time(a, e1) > std::filesystem::last_write_time(b, e2); });
+            if (!m_Files.empty() && m_Files.front() != m_Newest) { const bool bFirst = m_Newest.empty(); m_Newest = m_Files.front(); if (!bFirst || m_Open.empty()) { Open(m_Newest); m_bFocus = true; } }     // (a new mark opens itself)
         }
+        std::filesystem::path               m_Newest;
+        bool                                m_bFocus = false;     // (bring the tab forward: a new incident arrived)
 
         // the three paths from above, around the selected search
         void DrawPaths(ImVec2 Size)
@@ -205,6 +208,7 @@ namespace xlevel::motion_issues
             const auto Dir = Project / "Cache" / "Temp" / "AnimIssues";
             m_ListAge += ImGui::GetIO().DeltaTime;
             if (m_ListAge > 1.0) { Refresh(Dir); m_ListAge = 0; }
+            if (m_bFocus) { ImGui::SetWindowFocus(); m_bFocus = false; }
             ImGui::BeginDisabled(!bPlaying || MarkCommand.empty());
             if (ImGui::Button("Mark issue")) Run(MarkCommand);
             ImGui::EndDisabled();
@@ -223,11 +227,11 @@ namespace xlevel::motion_issues
             if (ImGui::Button("< Previous switch")) Select(Switch(m_iSel, -1));
             ImGui::SameLine(); if (ImGui::Button("Next switch >")) Select(Switch(m_iSel, +1));
             ImGui::SameLine(); ImGui::TextDisabled("%d searches over %.1f s, %d switches", int(m_Recs.size()), m_Recs.back().m_T - m_Recs.front().m_T, nSw);
-            (void)tl::Draw(m_TL, m_Tr, m_Doc, m_Types, ImVec2(0, 3 * 26.0f + 34));
+            m_TL.m_HeaderWidth = std::min(160.0f, ImGui::GetContentRegionAvail().x * 0.3f); (void)tl::Draw(m_TL, m_Tr, m_Doc, m_Types, ImVec2(0, 3 * 26.0f + 34));
             if (const int i = At(m_Tr.m_Time); i != m_iSel && i >= 0) m_iSel = i;
             if (m_iSel < 0) return;
-            const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
-            if (ImGui::BeginChild("card", ImVec2(W * 0.55f, H), ImGuiChildFlags_Borders))
+            const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y; const bool bWide = W > 640;
+            if (ImGui::BeginChild("card", bWide ? ImVec2(W * 0.55f, H) : ImVec2(W, H * 0.5f), ImGuiChildFlags_Borders))
             {
                 const auto C = Card(m_Recs[std::size_t(m_iSel)]);
                 ImGui::TextUnformatted(C[0].c_str()); ImGui::Separator();
@@ -247,8 +251,8 @@ namespace xlevel::motion_issues
                 }
             }
             ImGui::EndChild();
-            ImGui::SameLine();
-            if (ImGui::BeginChild("paths_box", ImVec2(0, H))) DrawPaths(ImGui::GetContentRegionAvail());
+            if (bWide) ImGui::SameLine();     // (narrow, as a tab beside the Inspector: the card above the paths)
+            if (ImGui::BeginChild("paths_box", ImVec2(0, bWide ? H : 0))) DrawPaths(ImGui::GetContentRegionAvail());
             ImGui::EndChild();
         }
     };

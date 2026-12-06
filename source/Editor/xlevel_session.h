@@ -2429,6 +2429,7 @@ namespace xlevel
                 xlevel::RenderSystemRegistryPanel(*m_pGameMgr, m_State, m_Undo, m_GamePlugin.m_Display, m_Names.m_SystemRegistry);
 
                 xlevel::editor_tabs::SetNextLevelEditorToolClass();
+                if (ImGuiWindow* pIns = ImGui::FindWindowByName(m_Names.m_Inspector); pIns && pIns->DockId) ImGui::SetNextWindowDockID(pIns->DockId, ImGuiCond_FirstUseEver);     // (a saved layout without it: a tab beside the Inspector)
                 if (ImGui::Begin(m_Names.m_MotionIssues))     // what motion matching decided around a marked moment (xlevel_panel_motion_issues.h)
                 {
                     const bool bSel = m_State.m_SelectedEntityId != xecs::scene::invalid_permanent_id_v;
