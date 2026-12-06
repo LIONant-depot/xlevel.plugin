@@ -33,6 +33,7 @@ namespace xlevel::editor_tabs
         char m_LevelTree[64]       = {};
         char m_Inspector[64]       = {};
         char m_SystemRegistry[64]  = {};
+        char m_MotionIssues[64]    = {};
 
         void Init( std::uint64_t Key, bool bPrefab = false, bool bScene = false ) noexcept
         {
@@ -43,6 +44,7 @@ namespace xlevel::editor_tabs
             else         std::snprintf(m_LevelTree, sizeof(m_LevelTree), "Level Tree###LevelEditor.LevelTree.%016llX",  static_cast<unsigned long long>(Key));
             std::snprintf(m_Inspector,      sizeof(m_Inspector),      "Inspector###LevelEditor.Inspector.%016llX", static_cast<unsigned long long>(Key));
             std::snprintf(m_SystemRegistry, sizeof(m_SystemRegistry), "System Registry###LevelEditor.SystemRegistry.%016llX", static_cast<unsigned long long>(Key));
+            std::snprintf(m_MotionIssues,   sizeof(m_MotionIssues),   "Motion Issues###LevelEditor.MotionIssues.%016llX", static_cast<unsigned long long>(Key));
         }
     };
     inline constexpr char kGamePluginLogWindow[] = "\xEE\x9F\x83 Logs###LevelEditor.GamePluginLog";
@@ -103,6 +105,7 @@ namespace xlevel::editor_tabs
         ImGui::DockBuilderDockWindow(Names.m_LevelTree,      Left);
         ImGui::DockBuilderDockWindow(Names.m_Inspector,      Right);
         ImGui::DockBuilderDockWindow(Names.m_SystemRegistry, Right);
+        ImGui::DockBuilderDockWindow(Names.m_MotionIssues,   Right);
         ImGui::DockBuilderFinish(DockspaceId);
     }
 

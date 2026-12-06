@@ -15,6 +15,7 @@
 #include "plugins/xlevel.plugin/source/Editor/xlevel_document.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_play_session.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_panel_play_transport.h"
+#include "plugins/xlevel.plugin/source/Editor/xlevel_panel_motion_issues.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_commands_level.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_commands_prefab_editor.h"
 #include "plugins/xlevel.plugin/source/Editor/xlevel_commands_scene_dependency.h"

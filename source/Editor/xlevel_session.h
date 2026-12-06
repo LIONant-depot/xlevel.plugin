@@ -376,6 +376,7 @@ namespace xlevel
             float        m_T = 1.0f;                                   // how far along it is (1 = arrived)
         }                                           m_CameraGlide;
         xeditor_tools::grid                          m_Grid;
+        xlevel::motion_issues::panel                 m_MotionIssues;     // the Motion Issues panel's own state (the open incident, its timeline)
         bool                                         m_bShowGrid = true;        // the toolbar's Grid menu (m_Grid.m_FillAlpha: how solid its grey is)
         float                                        m_GridViewW = 1, m_GridViewH = 1;   // the view RenderScene drew (pixels): the grid's jitter match
         static constexpr float                       kEditorToolbarWidth      = 570.0f;
@@ -2426,6 +2427,16 @@ namespace xlevel
 
                 xlevel::editor_tabs::SetNextLevelEditorToolClass();
                 xlevel::RenderSystemRegistryPanel(*m_pGameMgr, m_State, m_Undo, m_GamePlugin.m_Display, m_Names.m_SystemRegistry);
+
+                xlevel::editor_tabs::SetNextLevelEditorToolClass();
+                if (ImGui::Begin(m_Names.m_MotionIssues))     // what motion matching decided around a marked moment (xlevel_panel_motion_issues.h)
+                {
+                    const bool bSel = m_State.m_SelectedEntityId != xecs::scene::invalid_permanent_id_v;
+                    const std::string Mark = bSel ? std::format("SetProperty -Scene {:016X} -Id {} -Component Animation -Path \"Animation/MarkIssue\" -After \"true\"", m_State.m_SelectedEntityScene.m_Instance.m_Value, xecs::scene::FormatPermanentId(m_State.m_SelectedEntityId)) : std::string{};
+                    m_MotionIssues.Render(m_CmdContext.m_pWorld ? std::filesystem::path(m_CmdContext.m_pWorld->m_SceneMgr.m_ProjectPath) : std::filesystem::path{}, Mark, m_State.isPlaying(),
+                                          [&](std::string C) { xlevel::QueueLevelCommand(&m_CmdContext, std::move(C)); });
+                }
+                ImGui::End();
 
                 ImGui::SetNextWindowPos(ImVec2(250.0f, 90.0f), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowSize(ImVec2(1050.0f, 480.0f), ImGuiCond_FirstUseEver);
