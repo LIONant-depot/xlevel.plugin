@@ -52,7 +52,7 @@ namespace xlevel
         if (!G.HasGame())       return Game ? "the Game is not in the project" : "no Game given (create one in the Asset Browser, type Game)";
         if (!G.m_Error.empty()) return "the descriptor of the Game cannot be read: " + G.m_Error;
         xgame::descriptor D;
-        D.m_Modules = G.m_Modules;
+        if (!xgame::Read(G.m_Folder, D)) D.m_Modules = G.m_Modules;        // (the whole descriptor: its VisualModules stay)
         if (auto Why = Fn(D); !Why.empty()) return Why;
         std::string Error;
         if (!xgame::Write(G.m_Folder, D, &Error)) return "the Game could not be saved: " + Error;

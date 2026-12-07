@@ -384,8 +384,15 @@ namespace xlevel
         std::string EngineText = xstrtool::To(EngineArgs);
         {
             std::vector<std::string> Systems;
-            for (const auto& E : std::filesystem::directory_iterator(P.m_Project / L"Cache" / L"Script" / L"VisualScript", Ec)) if (E.path().extension() == L".cpp") Systems.push_back(E.path().filename().string());
-            Ec.clear(); std::ranges::sort(Systems);
+            // (R243: and the Visual Script Modules' folders, Cache/Script/VisualModule/<module>/*.cpp: a Game that lists one globs it too)
+            for (const wchar_t* pFolder : { L"VisualScript", L"VisualModule" })
+            {
+                const auto Root = P.m_Project / L"Cache" / L"Script";
+                for (auto it = std::filesystem::recursive_directory_iterator(Root / pFolder, Ec); !Ec && it != std::filesystem::recursive_directory_iterator(); it.increment(Ec))
+                    if (it->path().extension() == L".cpp") Systems.push_back(std::filesystem::relative(it->path(), Root).generic_string());
+                Ec.clear();
+            }
+            std::ranges::sort(Systems);
             for (const auto& N : Systems) EngineText += "\n" + N;
         }
 
