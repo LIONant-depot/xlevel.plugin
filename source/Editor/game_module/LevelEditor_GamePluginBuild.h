@@ -370,9 +370,31 @@ namespace xlevel
         }
         if (const auto T = std::filesystem::last_write_time(P.m_CMakeLists, Ec); !Ec && T > ModuleSourceTime) ModuleSourceTime = T;      // the pipeline may have written it while we waited
 
+        // The project names no place: the two folders of the engine come on the command line of the configure (the stamp says which ones it was configured with).
+        auto Fwd = [](const std::filesystem::path& Path) { std::wstring Text = Path.wstring(); std::ranges::replace(Text, L'\\', L'/'); return Text; };
+#if defined(_WIN32)
+        const std::wstring EngineArgs = std::format(L" -DXGPU_ROOT=\"{}\" -DXGPU_BIN_DIR=\"{}\"", Fwd(P.m_XGpuRoot), Fwd(P.m_XGpuBinDir));
+#else
+        // A single-configuration generator: the configuration is chosen when it is configured (part of the stamp, so the other configuration reconfigures).
+        const std::wstring EngineArgs = std::format(L" -DXGPU_ROOT=\"{}\" -DXGPU_BIN_DIR=\"{}\" -DCMAKE_BUILD_TYPE={}", Fwd(P.m_XGpuRoot), Fwd(P.m_XGpuBinDir), P.m_Config);
+#endif
+        // ... and the visual scripts' systems: CMakeLists globs Cache/Script/VisualScript/*.cpp (CONFIGURE_DEPENDS), but a new graph's System
+        // does not change CMakeLists.txt and `cmake --build` misses the new file - a System made in the editor never reached Game.dll
+        // (found by loco_script_probe, 2026-12-07). The files' names are part of the stamp, so a file added or removed reconfigures
+        std::string EngineText = xstrtool::To(EngineArgs);
+        {
+            std::vector<std::string> Systems;
+            for (const auto& E : std::filesystem::directory_iterator(P.m_Project / L"Cache" / L"Script" / L"VisualScript", Ec)) if (E.path().extension() == L".cpp") Systems.push_back(E.path().filename().string());
+            Ec.clear(); std::ranges::sort(Systems);
+            for (const auto& N : Systems) EngineText += "\n" + N;
+        }
+
+        // a configure stamp that is not what this build would write (other engine folders, a visual script's System added or removed): stale
+        std::string StampNow; { std::ifstream In(P.m_BuildDir / L"configured.stamp", std::ios::binary); StampNow.assign(std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>()); }
+        const bool bStampOff = std::filesystem::exists(P.m_BuildDir / L"CMakeCache.txt", Ec) && StampNow != EngineText;
         const bool bDllMissing  = !std::filesystem::exists(P.m_Dll, Ec);
         const bool bWrongConfig = !bDllMissing && !IsGamePluginUsable(P);
-        const bool bStale       = IsGamePluginStale(P, ModuleSourceTime);
+        const bool bStale       = IsGamePluginStale(P, ModuleSourceTime) || bStampOff;
         const auto ConfigMarker = GamePluginConfigMarker(P);
 
         if (!bStale)
@@ -382,7 +404,7 @@ namespace xlevel
             return build_result::UpToDate; // load it directly, no rebuild attempted
         }
 
-        Plugin.m_LastStatus = std::format("Game.dll: {} - rebuilding via cmake...", bDllMissing ? "DLL missing" : bWrongConfig ? "built for another configuration" : "source newer than DLL");
+        Plugin.m_LastStatus = std::format("Game.dll: {} - rebuilding via cmake...", bDllMissing ? "DLL missing" : bWrongConfig ? "built for another configuration" : bStampOff ? "configured for other sources (a visual script System added or removed)" : "source newer than DLL");
         LogGamePlugin(Plugin.m_LastStatus);
 
         // MSBuild leaves a worker process alive after a build so a later one can reuse it, and that worker holds a lock on the
@@ -412,16 +434,6 @@ namespace xlevel
         // when the build directory is created.
         // MSBuild would consider the other configuration's DLL up to date, so it goes first.
         if (bWrongConfig) std::filesystem::remove(P.m_Dll, Ec);
-
-        // The project names no place: the two folders of the engine come on the command line of the configure (the stamp says which ones it was configured with).
-        auto Fwd = [](const std::filesystem::path& Path) { std::wstring Text = Path.wstring(); std::ranges::replace(Text, L'\\', L'/'); return Text; };
-#if defined(_WIN32)
-        const std::wstring EngineArgs = std::format(L" -DXGPU_ROOT=\"{}\" -DXGPU_BIN_DIR=\"{}\"", Fwd(P.m_XGpuRoot), Fwd(P.m_XGpuBinDir));
-#else
-        // A single-configuration generator: the configuration is chosen when it is configured (part of the stamp, so the other configuration reconfigures).
-        const std::wstring EngineArgs = std::format(L" -DXGPU_ROOT=\"{}\" -DXGPU_BIN_DIR=\"{}\" -DCMAKE_BUILD_TYPE={}", Fwd(P.m_XGpuRoot), Fwd(P.m_XGpuBinDir), P.m_Config);
-#endif
-        const std::string  EngineText = xstrtool::To(EngineArgs);
 
         const auto ConfiguredStamp = P.m_BuildDir / L"configured.stamp";
         const bool bCacheExists    = std::filesystem::exists(P.m_BuildDir / L"CMakeCache.txt", Ec);
