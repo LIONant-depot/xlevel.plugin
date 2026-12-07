@@ -191,7 +191,7 @@ namespace xlevel
         const auto Game = Plugin.m_Game;
         Plugin.m_Paths = ForGame(Plugin.m_Paths, Game);
 
-        if ((!Game || ReadGame(Game).m_Modules.empty()) && !Plugin.isLoaded())
+        if ((!Game || !ReadGame(Game).HasCode()) && !Plugin.isLoaded())
         {
             Plugin.m_LastStatus = "Game.dll: the project has no script modules - nothing to build";
             Plugin.m_LastResult = build_result::UpToDate;

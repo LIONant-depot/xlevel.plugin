@@ -22,8 +22,10 @@ namespace xlevel
     {
         std::filesystem::path                       m_Folder;       // the Game's .desc folder, empty when the project has no Game resource (or the one it names is not there)
         std::vector<xscript::module::module_ref>    m_Modules;
+        std::vector<xgame::visual_module_ref>       m_VisualModules;    // R243: its Visual Script Modules (graph files)
         std::string                                 m_Error;        // the Game's Descriptor.txt exists and cannot be read
         bool HasGame() const noexcept { return !m_Folder.empty(); }
+        bool HasCode() const noexcept { return !m_Modules.empty() || !m_VisualModules.empty(); }     // (something to put in Game.dll: a C++ module or a Visual Script Module)
     };
 
     // A Level names its Game by the same guid type: one definition each, so a change of either is caught here.
@@ -39,7 +41,7 @@ namespace xlevel
         xgame::descriptor D;
         std::string Error;
         std::error_code Ec;
-        if (xgame::Read(G.m_Folder, D, &Error)) G.m_Modules = D.m_Modules;
+        if (xgame::Read(G.m_Folder, D, &Error)) { G.m_Modules = D.m_Modules; G.m_VisualModules = D.m_VisualModules; }
         else if (std::filesystem::exists(xgame::DescriptorFile(G.m_Folder), Ec)) G.m_Error = Error;      // a Game without a Descriptor.txt yet is a game without modules
         return G;
     }

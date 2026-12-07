@@ -101,7 +101,7 @@ namespace xlevel
     // Whether the Game has script modules and no DLL this editor can load yet (and its first build has not failed): a Level of it waits for the build.
     inline bool GameNeedsFirstBuild(std::uint64_t Game) noexcept
     {
-        if (!Game || ReadGame(Game).m_Modules.empty()) return false;
+        if (!Game || !ReadGame(Game).HasCode()) return false;
         const auto& Failed = Services().FailedFirstBuilds;
         if (std::find(Failed.begin(), Failed.end(), Game) != Failed.end()) return false;
         return !IsGamePluginUsable(ForGame(MakeScriptProjectPaths(), Game));
@@ -538,7 +538,7 @@ namespace xlevel
                 m_GamePlugin.m_Paths = xlevel::ForGame(m_GamePlugin.m_Paths, m_GamePlugin.m_Game);     // its own game project, build and DLL
                 xlevel::RemoveLegacyScriptFolder(m_GamePlugin.m_Paths);
 
-                if (!m_GamePlugin.m_Game || xlevel::ReadGame(m_GamePlugin.m_Game).m_Modules.empty())
+                if (!m_GamePlugin.m_Game || !xlevel::ReadGame(m_GamePlugin.m_Game).HasCode())
                 {
                     m_GamePlugin.m_LastStatus = m_GamePlugin.m_Game ? "Game.dll: the Game has no script modules - nothing to build or load" : "Game.dll: no Game - nothing to build or load";
                     xlevel::LogGamePlugin(m_GamePlugin.m_LastStatus);
