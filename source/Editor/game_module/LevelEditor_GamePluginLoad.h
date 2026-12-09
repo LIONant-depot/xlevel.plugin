@@ -232,13 +232,13 @@ namespace xlevel
         {
             if (R.m_Module == 0)
             {
-                if (!nOutside++) Example = std::format("{} in '{}'", R.m_Name, R.m_File);
+                Example += std::format("{}{} in '{}'", nOutside++ ? ", " : "", R.m_Name, R.m_File);
                 continue;
             }
             const bool bListed = std::any_of(Listed.begin(), Listed.end(), [&](const xscript::module::module_ref& M) { return M.m_Instance.m_Value == R.m_Module; });
             if (!bListed && std::find(NotListed.begin(), NotListed.end(), R.m_Module) == NotListed.end()) NotListed.push_back(R.m_Module);
         }
-        if (nOutside) LogGamePlugin(std::format("Game.dll: {} type(s) are defined outside every script module, so no module owns them (the first: {}): an engine header included without XSCRIPT_IMPORT_ONLY registers its components a second time", nOutside, Example));
+        if (nOutside) LogGamePlugin(std::format("Game.dll: {} type(s) are defined outside every script module, so no module owns them ({}): an engine header included without XSCRIPT_IMPORT_ONLY registers its components a second time", nOutside, Example));
         for (const auto Module : NotListed)
             LogGamePlugin(std::format("Game.dll: it defines types of the script module {:X}, which the Game does not list (a module includes one of its headers): add that module to the Game", Module));
     }
