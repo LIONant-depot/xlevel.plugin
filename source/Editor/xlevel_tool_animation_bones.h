@@ -7,7 +7,7 @@
 // from the pose it drew (xlionrender::scene_renderer::SeeBones) when this tool asks (animation::m_bSeeBones), so what is lit is what the
 // runtime resolved: a misspelt bone lights nothing (its [AnimBones] line says why). Draw only: nothing to edit (see xlevel_viewport_tools.h).
 #include "plugins/xlevel.plugin/source/Editor/xlevel_viewport_tools.h"
-#include "dependencies/xLIONRender/src/xlionrender_scene_components.h"
+#include "dependencies/xLIONRender/src/xlionrender_animation_component.h"     // (the Animation component alone: the scene components header would give the editor the Mesh's reflection, which reads the core's resources - an engine import)
 
 namespace xlevel::viewport_tools
 {
