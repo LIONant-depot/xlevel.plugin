@@ -232,6 +232,8 @@ namespace xlevel
         {
             if (R.m_Module == 0)
             {
+                // a project Visual Script's system (Cache/Script/VisualScript) is in no module by design: not an engine header registering twice
+                if (R.m_File.find("\\Cache\\Script\\VisualScript\\") != std::string::npos || R.m_File.find("/Cache/Script/VisualScript/") != std::string::npos) continue;
                 Example += std::format("{}{} in '{}'", nOutside++ ? ", " : "", R.m_Name, R.m_File);
                 continue;
             }

@@ -99,12 +99,15 @@ namespace xlevel
 
 #if defined(XECS_BUILD_SHARED)
     // Whether the Game has script modules and no DLL this editor can load yet (and its first build has not failed): a Level of it waits for the build.
+    // A stale DLL counts as none (2026-12-09): built from other sources it can register other components than the Level names and assert on load -
+    // then its background rebuild never finished and every start loaded it again. (A Level already open keeps its loaded copy until Play reloads it.)
     inline bool GameNeedsFirstBuild(std::uint64_t Game) noexcept
     {
         if (!Game || !ReadGame(Game).HasCode()) return false;
         const auto& Failed = Services().FailedFirstBuilds;
         if (std::find(Failed.begin(), Failed.end(), Game) != Failed.end()) return false;
-        return !IsGamePluginUsable(ForGame(MakeScriptProjectPaths(), Game));
+        const auto Paths = ForGame(MakeScriptProjectPaths(), Game);
+        return !IsGamePluginUsable(Paths) || IsGamePluginStale(Paths, GetLatestModuleSourceWriteTime(Paths));
     }
 
     inline bool FirstBuildRunning(std::uint64_t Game) noexcept
